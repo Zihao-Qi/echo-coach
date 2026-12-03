@@ -4,7 +4,7 @@
 
 ## What a visitor gets on the current public deployment
 
-The launched voice and recap release includes the typed mock interview, prerecorded sample audio, a session recap, nine starter questions, retry guidance, and an optional browser-only recorder on starter questions. The live sample recorder returns a prewritten editable transcript; it does not recognize speech. `/legacy`, app sign-in, and `/api/practice/transcriptions` remain blocked in the public build. [Browser speech and Gemini key mode](bring-your-own-key.md) are a separate release.
+As of 2026-12-03, visitors can type or dictate a starter answer and get sample feedback without a key. When the browser lacks speech recognition, the recorder provides a labeled sample transcript. Visitors can also [use their own Gemini key](bring-your-own-key.md) for feedback, follow-ups, transcription, and suggested technical answer audio. `/legacy`, app sign-in, and the server transcription route remain blocked; the browser sends key-mode requests directly to Google. The rest of this document describes the original no-key release only.
 
 ## Original typed-only preview scope
 

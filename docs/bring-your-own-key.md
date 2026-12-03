@@ -1,14 +1,14 @@
 # Bring your own Gemini key, and browser speech recognition (public demo)
 
-**Status (2026-11-27):** All three stages are merged in [PR #15](https://github.com/Zihao-Qi/echo-coach/pull/15), [PR #16](https://github.com/Zihao-Qi/echo-coach/pull/16), and [PR #17](https://github.com/Zihao-Qi/echo-coach/pull/17). [PR #18](https://github.com/Zihao-Qi/echo-coach/pull/18) fixes live Gemini transcription. The candidate is on an owner-only preview, not on the public URL. See [implementation and release status](implementation-status.md). The body preserves the approved feature design and its pre-implementation findings.
+**Live on the public demo since 2026-12-03.** See [how to practice with or without a key](../README.md#how-practice-works) and the [release verification](implementation-status.md#release-verification). The sections below preserve the November design and pre-launch findings; they are not a current release checklist or pricing guide.
 
 ## Goal
 
-The public demo stays free to host and sample-only by default. A visitor who brings their own Gemini API key gets the real experience, paid by their key: real feedback on their answer, an AI-written suggested answer they can hear, transcription of their recordings, and real follow-up questions. The owner practices on the same site with his own key. Visitors without a key also get their own words transcribed when their browser can do it.
+Keep sample feedback available without a key. Let visitors dictate where their browser supports it, or bring their own Gemini API key for feedback, follow-ups, transcription, and playback of suggested technical answers. Hosting costs and the visitor’s Google API quota or charges are separate.
 
 ## Owner decisions (2026-11-26)
 
-- **Key path:** the visitor's key is used only in their browser, which calls Google's Gemini API directly. The key never reaches our server. The server keeps its guarantees: no credentials, no outbound calls, nothing for logs to leak.
+- **Key path:** the visitor's key is used only in their browser, which calls Google's Gemini API directly. The key never reaches our server. The public app does not configure a server-side Gemini key or proxy provider requests.
 - **Key storage:** kept for the open tab by default. An opt-in "Remember in this browser" keeps it until the visitor removes it.
 - **No key:** today's sample-only demo, plus browser speech recognition where the browser supports it.
 - **Not revived from the old demo:** the recap's "Inferred Role Profile" and the Imagen "Momentum card".
@@ -150,7 +150,7 @@ They also assert no hydration warnings, no request with audio, and no request to
   - Links to Google AI Studio's key page and to the Gemini API terms.
   - A **Remember in this browser** checkbox, off by default, with the note: "Saved in this browser until you remove it. Anyone using this browser, and any script on this site, could read it."
   - "Key mode keeps its own practice history in this tab."
-- **Check:** **Use key** sends one free metadata request, `GET …/v1beta/models/gemini-3.8-flash`, with the key in `x-goog-api-key`. It has a 15-second timeout and is aborted if the dialog closes. On success the mode switches. On failure the dialog explains (see Errors) and nothing is stored.
+- **Check:** **Use key** sends one model metadata request, `GET …/v1beta/models/gemini-3.8-flash`, with the key in `x-goog-api-key`. It has a 15-second timeout and is aborted if the dialog closes. On success the mode switches. On failure the dialog explains (see Errors) and nothing is stored.
 - **Storage:**
   - The key is kept in a module-level store in the browser, so moving between pages within the app keeps it.
   - By default it's gone on refresh or close. Key-mode history in `sessionStorage` survives a refresh and waits for the key to be added again.
@@ -186,7 +186,7 @@ They also assert no hydration warnings, no request with audio, and no request to
   - the STOP check, usage extraction, the submission schema (trimmed, 20–10,000 characters) and the guards.
 
   The guards move out of `evaluateAttempt` into this module, using `crypto.randomUUID()`.
-- **Transport:** the browser calls `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent` with `fetch`, the key only in the `x-goog-api-key` header, a 45-second timeout and **no automatic retries**. Every retry is the visitor's choice, because each costs money.
+- **Transport:** the browser calls `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent` with `fetch`, the key only in the `x-goog-api-key` header, a 45-second timeout and **no automatic retries**. Every retry is the visitor's choice, because it may use quota or incur charges.
 - **One canonical request:** the shared module defines the request once. A thin server adapter maps it to the SDK's parameters (`config`, `systemInstruction`, `contents`). A browser adapter maps it to the REST body (`generationConfig`, `systemInstruction: { parts }`, `contents: [{ role: "user", parts }]`). Unit tests check that both carry the same fields and values.
 - **Reading REST responses:**
   - The browser uses only `candidates[0].content.parts` that aren't thoughts (`thought !== true`), concatenating their text. This applies to feedback and transcription; the SDK's `response.text` does the same on the server.
@@ -287,7 +287,7 @@ Raw error text from Google is never shown or logged. **Remove key** is offered o
 
 **Transcription compatibility follow-up:** Only change the thinking level of the public key-mode transcription request and its test. Keep the model, output cap, timeout, WAV handling, paid-request policy, and server/default/no-key modes unchanged. Before releasing publicly, verify the built app over HTTPS in Chrome with one synthetic voice recording and a configured key, without rewriting the request. Check that Google returns a successful response, the expected words appear in the editable transcript, and no audio or key goes to the app server. This check does not replace the separate no-key Chrome microphone check or authorize any deployment.
 
-**Manual:** the owner tries key mode on the private preview with his own key (a few cents), including Play and one transcription. Separately, he tries browser speech recognition in Chrome without a key.
+**Manual:** the owner tries key mode on the private preview with his own key, including Play and one transcription. Separately, he tries browser speech recognition in Chrome without a key.
 
 **Visual review:** screenshots of the key dialog, key-mode feedback with Play, the generating and failed audio states, recording with live words, and the 390 px layout, reviewed by Gemini 4 Neon High.
 

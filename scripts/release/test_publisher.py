@@ -28,6 +28,11 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual({'contents':'read', 'actions':'read', 'id-token':'write'}, job['permissions'])
         self.assertEqual(['actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093'],
                          [s['uses'] for s in job['steps'] if 'uses' in s])
+        # Psych's YAML 1.1 parser represents unquoted `on` as boolean true.
+        trigger = subprocess.check_output(['ruby','-ryaml','-rjson','-e',
+            'w=YAML.load_file(ARGV[0]);puts JSON.generate([(w[true]||w["on"]).keys,w.fetch("permissions")])',str(WORKFLOW)])
+        self.assertEqual(json.loads(trigger), [['workflow_call'],{}])
+        self.assertIn('secrets.CANDIDATE_PROVIDER', text); self.assertIn('secrets.CANDIDATE_IMAGE_PATH', text)
         self.assertNotIn('workflow_dispatch:', text); self.assertNotIn('checkout@', text)
         self.assertNotIn('secrets: inherit', text)
         for gate in ["'refs/heads/main'", "'workflow_dispatch'", 'github.actor_id', 'github.repository_id',

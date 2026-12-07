@@ -2,7 +2,7 @@
 
 **Disabled.** Use the [no-cloud rehearsal](ci-candidate-rehearsal.md) as usual. A passing rehearsal is not authorization to publish. This change does not configure GitHub environments, mint a live identity token, grant Google permissions, create a registry, move traffic, or verify a real upload.
 
-The reusable workflow `.github/workflows/candidate-publisher.yml` has no direct trigger. The CI caller must pin it to a reviewed commit, never a branch. It accepts only the expected source SHA, successful image job’s artifact ID and receipt hash, and requested operation. No image name, destination, provider, command or arbitrary ref comes from dispatch inputs. Provider and destination are nonsecret settings bound to fixed reviewed hashes; no service-account key is used. Do not use `secrets: inherit`.
+The reusable workflow `.github/workflows/candidate-publisher.yml` has no direct trigger. The CI caller must pin it to a reviewed commit, never a branch. It accepts only the expected source SHA, successful image job’s artifact ID and receipt hash, and requested operation. No image name, destination, provider, command or arbitrary ref comes from dispatch inputs. Provider and destination are noncredential settings stored as masked environment secrets (`CANDIDATE_PROVIDER`, `CANDIDATE_IMAGE_PATH`), bound to fixed reviewed hashes. `CANDIDATE_STAGE` must be a repository variable so the job can be rejected before environment entry. No service-account key is used. Do not use `secrets: inherit`.
 
 ## Gates for a future operator
 

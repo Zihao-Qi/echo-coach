@@ -2,13 +2,19 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Rehearse a candidate for this exact current main commit (full SHA)'
+        required: true
+        type: string
   push:
     branches:
       - main
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'candidate' || 'ordinary' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -22,11 +28,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
+      - run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
@@ -38,15 +47,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --workers=1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: playwright-failure-artifacts
@@ -57,10 +68,22 @@ jobs:
 
   image:
     name: Release image smoke test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      receipt_hash: ${{ steps.candidate.outputs.receipt_hash }}
+      artifact_id: ${{ steps.handoff.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate candidate dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
+          python3 scripts/release/candidate.py guard
       - name: Check the Docker build context
         run: |
           mkdir -p benchmark-results
@@ -106,19 +129,70 @@ jobs:
           check_page / 'Good answers are built.'
           check_page /practice 'Your private practice space.'
           echo "Commit $(git rev-parse HEAD); image $image; Node $node_version; context markers excluded." | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Verify the typed-only public demo over HTTPS
+      - name: Verify the public demo over HTTPS
+        if: github.event_name != 'workflow_dispatch'
         run: |
           docker build --no-cache --build-arg NEXT_PUBLIC_ECHO_PUBLIC_DEMO=true -t echo-coach:public-demo-ci .
           bash tests/public-demo/run-image.sh "$(docker image inspect --format '{{.Id}}' echo-coach:public-demo-ci)"
-      - uses: actions/upload-artifact@v4
+      - name: Build and exercise the exact OCI candidate
+        if: github.event_name == 'workflow_dispatch'
+        id: candidate
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
+          sudo apt-get update -qq && sudo apt-get install -y --reinstall skopeo
+          bash scripts/release/build-tested.sh
+      - name: Hand off only the tested public image and receipt
+        if: github.event_name == 'workflow_dispatch'
+        id: handoff
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/image.tar
+            ${{ runner.temp }}/candidate/receipt.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: public-demo-browser-failure
           path: test-results/
           retention-days: 7
+
+  rehearse:
+    name: Verify local registry handoff (no cloud access)
+    if: github.event_name == 'workflow_dispatch'
+    needs: [checks, e2e, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Require the exact handoff from this run
+        env:
+          ID: ${{ needs.image.outputs.artifact_id }}
+          HASH: ${{ needs.image.outputs.receipt_hash }}
+        run: '[[ "$ID" =~ ^[0-9]+$ && "$HASH" =~ ^sha256:[0-9a-f]{64}$ && "$GITHUB_RUN_ATTEMPT" == 1 ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Verify, copy to loopback, and fetch by digest
+        env:
+          RECEIPT_HASH: ${{ needs.image.outputs.receipt_hash }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
+          sudo apt-get update -qq && sudo apt-get install -y --reinstall skopeo
+          bash scripts/release/local-roundtrip.sh

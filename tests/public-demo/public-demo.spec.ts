@@ -173,10 +173,14 @@ test("the public mock round makes no API calls and bundled audio supports range 
   const listen = page.getByRole("button", { name: "Listen to the question" });
   expect(question).toBeDefined();
   await expect(listen).toBeVisible();
-  const range = await page.request.get(question!.path, { headers: { Range: "bytes=0-31" } });
-  expect(range.status()).toBe(206);
-  expect(range.headers()["content-range"]).toBe(`bytes 0-31/${question!.size}`);
-  expect(range.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  expect(demoAudioAssets).toHaveLength(15);
+  for (const clip of demoAudioAssets) {
+    const range = await page.request.get(clip.path, { headers: { Range: "bytes=0-31" } });
+    expect(range.status(), clip.path).toBe(206);
+    expect(range.headers()["content-range"]).toBe(`bytes 0-31/${clip.size}`);
+    expect(range.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect((await range.body()).length).toBe(32);
+  }
   await listen.click();
   await expect(page.getByRole("button", { name: "Pause question audio" })).toBeVisible();
   await page.getByRole("button", { name: "Skip question" }).click();

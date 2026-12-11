@@ -5,9 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: 'Rehearse a candidate for this exact current main commit (full SHA)'
+        description: 'Exact current main commit (full SHA)'
         required: true
         type: string
+      publish_candidate:
+        description: 'After rehearsal: off (default), verify claims, or publish. Requires separate authorization.'
+        type: choice
+        required: false
+        default: 'off'
+        options: ['off', claims, publish]
   push:
     branches:
       - main
@@ -73,7 +79,30 @@ jobs:
     outputs:
       receipt_hash: ${{ steps.candidate.outputs.receipt_hash }}
       artifact_id: ${{ steps.handoff.outputs.artifact-id }}
+      requested_stage: ${{ steps.operation.outputs.stage }}
     steps:
+      - name: Reject unauthorized publisher requests before building
+        id: operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUEST: ${{ inputs.publish_candidate }}
+          ENABLED_STAGE: ${{ vars.CANDIDATE_STAGE }}
+          PUBLISHER_SHA: ${{ vars.CANDIDATE_PUBLISHER_SHA }}
+        run: |
+          set -euo pipefail
+          case "$REQUEST" in
+            ''|off) exit 0 ;;
+            claims|publish) ;;
+            *) echo 'Unsupported candidate operation.' >&2; exit 1 ;;
+          esac
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_REPOSITORY_ID" != 1183699160 || "$GITHUB_REPOSITORY_OWNER_ID" != 35388022 ||
+                "$GITHUB_ACTOR_ID" != 35388022 || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$ENABLED_STAGE" != "$REQUEST" || "$PUBLISHER_SHA" != f590b581e755debb9b5984e3fa9428cafa337027 ]]; then
+            echo 'Candidate operation disabled or not authorized. Use off for rehearsal.' >&2
+            exit 1
+          fi
+          echo "stage=$REQUEST" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -196,3 +225,25 @@ jobs:
           export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
           sudo apt-get update -qq && sudo apt-get install -y --reinstall skopeo
           bash scripts/release/local-roundtrip.sh
+
+  publisher:
+    needs: [checks, e2e, image, rehearse]
+    if: >-
+      success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository_id == '1183699160' && github.repository_owner_id == '35388022' &&
+      github.actor_id == '35388022' && github.run_attempt == '1' &&
+      inputs.expected_sha == github.sha &&
+      (inputs.publish_candidate == 'claims' || inputs.publish_candidate == 'publish') &&
+      needs.image.outputs.requested_stage == inputs.publish_candidate &&
+      vars.CANDIDATE_STAGE == inputs.publish_candidate &&
+      vars.CANDIDATE_PUBLISHER_SHA == 'f590b581e755debb9b5984e3fa9428cafa337027'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@f590b581e755debb9b5984e3fa9428cafa337027
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      requested_stage: ${{ inputs.publish_candidate }}
+      artifact_id: ${{ needs.image.outputs.artifact_id }}
+      receipt_hash: ${{ needs.image.outputs.receipt_hash }}

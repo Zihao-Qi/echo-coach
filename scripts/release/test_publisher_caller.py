@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 CI = Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml'
-PIN = 'f590b581e755debb9b5984e3fa9428cafa337027'
+PIN = '930766905c2e683b6eba93160adbd71909de9c34'
 
 
 class CallerTests(unittest.TestCase):
@@ -30,10 +30,10 @@ class CallerTests(unittest.TestCase):
             if name != 'publisher':
                 self.assertNotIn('permissions', job)
                 self.assertNotIn('uses', job)
+                self.assertNotIn('secrets', job)
         job = self.jobs['publisher']
         self.assertEqual(job['uses'], 'Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@' + PIN)
         self.assertEqual(job['permissions'], {'contents':'read', 'actions':'read', 'id-token':'write'})
-        self.assertNotIn('secrets', job)
         self.assertEqual(set(job['needs']), {'checks','e2e','image','rehearse'})
         self.assertEqual(job['with'], {
             'expected_sha': '${{ inputs.expected_sha }}',
@@ -48,6 +48,13 @@ class CallerTests(unittest.TestCase):
                       'inputs.expected_sha == github.sha', 'needs.image.outputs.requested_stage == inputs.publish_candidate',
                       'vars.CANDIDATE_STAGE == inputs.publish_candidate', "vars.CANDIDATE_PUBLISHER_SHA == '" + PIN + "'"]:
             self.assertIn(check, job['if'])
+
+    def test_pass_only_the_two_matching_environment_secret_names(self):
+        # Exact equality rejects omission, renaming, swapped values, extra secrets and inherit.
+        self.assertEqual(self.jobs['publisher'].get('secrets'), {
+            'CANDIDATE_PROVIDER': '${{ secrets.CANDIDATE_PROVIDER }}',
+            'CANDIDATE_IMAGE_PATH': '${{ secrets.CANDIDATE_IMAGE_PATH }}',
+        })
 
     def operation(self, request, **changes):
         with tempfile.TemporaryDirectory() as d:

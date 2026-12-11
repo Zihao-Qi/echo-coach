@@ -1,0 +1,34 @@
+// Appended to the exact inline identity step in an isolated Node subprocess by test_publisher.py.
+// Everything below, including issuer keys and STS, is local and synthetic.
+(async () => {
+  const assert = require('node:assert/strict');
+  const {publicKey,privateKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+  const jwk={...publicKey.export({format:'jwk'}),kid:'fixture',use:'sig'};
+  const e=process.env, repo='Zihao-Qi/echo-coach';
+  Object.assign(e,{PROVIDER:'projects/1/locations/global/workloadIdentityPools/test/providers/test',
+    PUBLISHER_SHA:'b'.repeat(40),EXPECTED_SHA:'a'.repeat(40),GITHUB_RUN_ID:'7',STAGE:'claims',REPO_PATH:'registry.invalid/test',
+    ACTIONS_ID_TOKEN_REQUEST_URL:'https://runner.invalid/id',ACTIONS_ID_TOKEN_REQUEST_TOKEN:'fixture'});
+  const audience='https://iam.googleapis.com/'+e.PROVIDER, now=Math.floor(Date.now()/1000);
+  const valid={iss:issuer,aud:audience,sub:'repo:'+repo+':environment:candidate-publish',environment:'candidate-publish',
+    actor_id:'35388022',repository_id:'1183699160',repository_owner_id:'35388022',event_name:'workflow_dispatch',
+    ref:'refs/heads/main',sha:e.EXPECTED_SHA,run_id:'7',run_attempt:'1',runner_environment:'github-hosted',
+    workflow_ref:repo+'/.github/workflows/ci.yml@refs/heads/main',workflow_sha:e.EXPECTED_SHA,
+    job_workflow_ref:repo+'/.github/workflows/candidate-publisher.yml@'+e.PUBLISHER_SHA,job_workflow_sha:e.PUBLISHER_SHA,exp:now+300,nbf:now-10};
+  let jwt, calls=0;
+  const enc=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+  function sign(p){const data=enc({kid:'fixture',alg:'RS256'})+'.'+enc(p);return data+'.'+crypto.sign('RSA-SHA256',Buffer.from(data),privateKey).toString('base64url');}
+  global.fetch=async(url,opts)=>{
+    assert.equal(opts.redirect,'error'); let response;
+    if(String(url).startsWith('https://runner.invalid/id?')) response={value:jwt};
+    else if(url===issuer+'/.well-known/jwks') response={keys:[jwk]};
+    else {assert.equal(url,'https://sts.googleapis.com/v1/token');assert.equal(JSON.parse(opts.body).subjectToken,jwt);calls++;response={token_type:'Bearer',access_token:'fixture-only'};}
+    return {ok:true,json:async()=>response};
+  };
+  jwt=sign(valid); await main(); assert.equal(calls,0);
+  e.STAGE='publish';
+  for(const k of Object.keys(valid)){jwt=sign({...valid,[k]:k==='exp'?now-1:k==='nbf'?now+300:'not-expected'});await assert.rejects(main());}
+  jwt=sign(valid).split('.').slice(0,2).join('.')+'.invalid'; await assert.rejects(main());
+  const path=e.RUNNER_TEMP+'/candidate-auth.json';assert.equal(calls,0);assert.equal(fs.existsSync(path),false);
+  jwt=sign(valid);await main();assert.equal(calls,1);assert.equal(fs.statSync(path).mode&0o777,0o600);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path)).auths),['registry.invalid']);
+})().catch(err=>{console.error(err.message);process.exitCode=1});

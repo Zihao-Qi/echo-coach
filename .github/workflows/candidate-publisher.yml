@@ -3,6 +3,9 @@ name: Store reviewed release candidate
 # No direct triggers, checkout, caller-provided destination or inherited secrets.
 on:
   workflow_call:
+    secrets:
+      CANDIDATE_PROVIDER: {required: true}
+      CANDIDATE_IMAGE_PATH: {required: true}
     inputs:
       artifact_id: {required: true, type: string}
       receipt_hash: {required: true, type: string}
@@ -43,9 +46,13 @@ jobs:
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$PUBLISHER_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$RECEIPT_HASH" =~ ^sha256:[a-f0-9]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          if [[ -z "$PROVIDER" || -z "$REPO_PATH" ]]; then
+            echo 'Missing protected publisher settings.' >&2
+            exit 1
+          fi
           # Fixed approved resource identities, without publishing private cloud settings in git.
-          [[ $(printf %s "$PROVIDER" | sha256sum | cut -d' ' -f1) == 72f26f3127b4b45980be634dde355f7a2eba1327025e01cb77a8039cd0028334 ]]
-          [[ $(printf %s "$REPO_PATH" | sha256sum | cut -d' ' -f1) == ddf04aaf0b117f6ba902b3f1e4dfaadb7eff55e09e1a06c980951888f542bcb8 ]]
+          [[ $(printf %s "$PROVIDER" | sha256sum | cut -d' ' -f1) == 72f26f3127b4b45980be634dde355f7a2eba1327025e01cb77a8039cd0028334 ]] || exit 1
+          [[ $(printf %s "$REPO_PATH" | sha256sum | cut -d' ' -f1) == ddf04aaf0b117f6ba902b3f1e4dfaadb7eff55e09e1a06c980951888f542bcb8 ]] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e '
             (.id|tostring)==env.ARTIFACT_ID and .expired==false and .size_in_bytes>0 and .size_in_bytes<1073741824 and
             .name==("candidate-"+env.GITHUB_RUN_ID+"-1") and (.workflow_run.id|tostring)==env.GITHUB_RUN_ID and

@@ -39,6 +39,36 @@ class PublisherTests(unittest.TestCase):
                      'github.run_attempt', 'inputs.requested_stage == vars.CANDIDATE_STAGE']:
             self.assertIn(gate, job['if'])
 
+    def test_required_environment_settings(self):
+        call = json.loads(subprocess.check_output(['ruby', '-ryaml', '-rjson', '-e',
+            'w=YAML.load_file(ARGV[0]); puts JSON.generate((w[true]||w["on"])["workflow_call"])', str(WORKFLOW)]))
+        self.assertEqual(call.get('secrets'), {
+            'CANDIDATE_PROVIDER': {'required': True},
+            'CANDIDATE_IMAGE_PATH': {'required': True},
+        })
+        env = steps()['env']
+        self.assertEqual(env['PROVIDER'], '${{ secrets.CANDIDATE_PROVIDER }}')
+        self.assertEqual(env['REPO_PATH'], '${{ secrets.CANDIDATE_IMAGE_PATH }}')
+
+    def test_missing_or_incorrect_settings_stop_before_artifact_access(self):
+        script = steps()['steps'][0]['run']
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d) / 'accessed'
+            stub = Path(d) / 'gh'
+            stub.write_text('#!/bin/sh\ntouch "$MARKER"\nexit 1\n')
+            stub.chmod(0o700)
+            env = dict(PATH=d + ':' + os.environ['PATH'], MARKER=str(marker), ARTIFACT_ID='1', GITHUB_REPOSITORY='test/repo',
+                       EXPECTED_SHA='a'*40, GITHUB_SHA='a'*40, PUBLISHER_SHA='b'*40,
+                       RECEIPT_HASH='sha256:' + 'c'*64)
+            for provider, repo in [('', 'fake-path'), ('fake-provider', ''), ('fake-provider', 'fake-path')]:
+                with self.subTest(provider=provider, repo=repo):
+                    result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                            env={**env, 'PROVIDER':provider, 'REPO_PATH':repo})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(result.stderr, '' if provider and repo else 'Missing protected publisher settings.\n')
+
     def test_signed_claims_and_exchange_boundary(self):
         source = inline('identity').split("node <<'NODE'\n", 1)[1].rsplit('main().catch(', 1)[0]
         fixture = (ROOT/'scripts/release/publisher-fixture.js.txt').read_text()

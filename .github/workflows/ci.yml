@@ -98,7 +98,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
                 "$GITHUB_REPOSITORY_ID" != 1183699160 || "$GITHUB_REPOSITORY_OWNER_ID" != 35388022 ||
                 "$GITHUB_ACTOR_ID" != 35388022 || "$GITHUB_RUN_ATTEMPT" != 1 ||
-                "$ENABLED_STAGE" != "$REQUEST" || "$PUBLISHER_SHA" != f590b581e755debb9b5984e3fa9428cafa337027 ]]; then
+                "$ENABLED_STAGE" != "$REQUEST" || "$PUBLISHER_SHA" != 930766905c2e683b6eba93160adbd71909de9c34 ]]; then
             echo 'Candidate operation disabled or not authorized. Use off for rehearsal.' >&2
             exit 1
           fi
@@ -236,12 +236,15 @@ jobs:
       (inputs.publish_candidate == 'claims' || inputs.publish_candidate == 'publish') &&
       needs.image.outputs.requested_stage == inputs.publish_candidate &&
       vars.CANDIDATE_STAGE == inputs.publish_candidate &&
-      vars.CANDIDATE_PUBLISHER_SHA == 'f590b581e755debb9b5984e3fa9428cafa337027'
+      vars.CANDIDATE_PUBLISHER_SHA == '930766905c2e683b6eba93160adbd71909de9c34'
     permissions:
       contents: read
       actions: read
       id-token: write
-    uses: Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@f590b581e755debb9b5984e3fa9428cafa337027
+    uses: Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@930766905c2e683b6eba93160adbd71909de9c34
+    secrets:
+      CANDIDATE_PROVIDER: ${{ secrets.CANDIDATE_PROVIDER }}
+      CANDIDATE_IMAGE_PATH: ${{ secrets.CANDIDATE_IMAGE_PATH }}
     with:
       expected_sha: ${{ inputs.expected_sha }}
       requested_stage: ${{ inputs.publish_candidate }}

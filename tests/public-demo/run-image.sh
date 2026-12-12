@@ -79,17 +79,6 @@ safe_app_logs() {
 net=$(docker network create --internal echo-public-demo-ci)
 [[ -n "$net" && $(docker network inspect -f '{{.Internal}}' "$net") == true ]] || fail 'expected internal network.'
 
-# Temporary diagnostic for this PR: compare to an ordinary container restart.
-holder=$(docker create --init --pull never --network "$net" --entrypoint /bin/sleep "$image" infinity)
-docker start "$holder" >/dev/null
-before=$(network_identity "$holder")
-old_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.EndpointID}}{{end}}' "$holder")
-docker restart "$holder" >/dev/null
-after=$(network_identity "$holder")
-new_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.EndpointID}}{{end}}' "$holder")
-[[ ${#old_id} == 64 && ${#new_id} == 64 && "$old_id" != "$new_id" && "${before##*$'\n'}" != "${after##*$'\n'}" ]] || fail 'no endpoint or peer churn.'
-echo 'Control restart changed both the endpoint and host peer.'
-stop_exercise
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
 export PUBLIC_DEMO_LOG_MARKERS="$dir/markers"

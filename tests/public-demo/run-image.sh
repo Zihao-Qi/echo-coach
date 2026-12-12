@@ -4,20 +4,68 @@ set -euo pipefail
 # Run only on the GitHub Actions image runner. No cloud/registry configuration.
 image="$1"
 dir=$(mktemp -d "$RUNNER_TEMP/public-demo.XXXXXX")
-net=echo-public-demo-ci
-name=echo-public-demo
+net=
+app=
+holder=
 proxy_pid=
+fail() { printf 'Public demo verification failed: %s\n' "$1" >&2; exit 1; }
+
+# Only remove IDs acquired by this run. A collision on the restart target must
+# never cause us to delete an unrelated container with the same name.
+stop_exercise() {
+  local failed=0 status=0
+  if [[ -n "$proxy_pid" ]]; then
+    kill "$proxy_pid" || failed=1
+    wait "$proxy_pid" || status=$?
+    [[ "$status" == 0 || "$status" == 143 ]] || failed=1
+    proxy_pid=
+  fi
+  if [[ -n "$app" ]]; then
+    docker rm -f "$app" >/dev/null || failed=1
+    app=
+  fi
+  if [[ -n "$holder" ]]; then
+    docker rm -f "$holder" >/dev/null || failed=1
+    holder=
+  fi
+  return "$failed"
+}
 cleanup() {
-  if [[ -n "$proxy_pid" ]]; then kill "$proxy_pid" 2>/dev/null || true; fi
-  docker rm -f "$name" >/dev/null 2>&1 || true
-  docker network rm "$net" >/dev/null 2>&1 || true
+  local status=$?
+  stop_exercise || status=1
+  if [[ -n "$net" ]]; then docker network rm "$net" >/dev/null || status=1; fi
+  exit "$status"
 }
 trap cleanup EXIT
-fail() { printf 'Public demo verification failed: %s\n' "$1" >&2; exit 1; }
+
+# Capture the actual kernel namespace and the host-side end of its veth pair.
+network_identity() {
+  local identity
+  identity=$(docker exec "$1" sh -ec 'readlink /proc/self/ns/net; cat /sys/class/net/eth0/iflink') || return 1
+  [[ "$identity" =~ ^net:\[[0-9]+\]$'\n'[1-9][0-9]*$ ]] || return 1
+  printf '%s' "$identity"
+}
+
+# No docker inspect output (including environment values) goes to the log.
+check_network() {
+  local owner_identity app_identity
+  endpoint=$(docker inspect "$holder" | jq -er --arg net "$net" '
+    .[0] | select(.State.Running and (.State.StartedAt | length) > 0) | .State.StartedAt as $started |
+    .NetworkSettings.Networks | select(length == 1) | .[] |
+    select(.NetworkID == $net and (.EndpointID | length) == 64 and
+           (.IPAddress | test("^[0-9]+(\\.[0-9]+){3}$"))) |
+    [$started, .EndpointID, .IPAddress] | @tsv') || fail 'invalid holder endpoint.'
+  owner_identity=$(network_identity "$holder") || fail 'missing holder network identity.'
+  app_identity=$(network_identity "$app") || fail 'missing app network identity.'
+  [[ "$app_identity" == "$owner_identity" ]] || fail 'app is not sharing the holder network.'
+  started=$(docker inspect "$app" | jq -er '.[0] | select(.State.Running) | .State.StartedAt')
+  [[ -n "$started" ]] || fail 'missing application start time.'
+  snapshot="$endpoint:$owner_identity"
+}
 
 # Don't publish app logs until they've been checked for synthetic sensitive data.
 safe_app_logs() {
-  if ! docker logs "$name" > "$1" 2>&1; then
+  if ! docker logs "$app" > "$1" 2>&1; then
     fail 'could not collect container logs.'
   fi
   if grep -Fq PUBLIC_DEMO_UNEXPECTED_OUTBOUND "$1"; then
@@ -28,7 +76,20 @@ safe_app_logs() {
   fi
 }
 
-docker network create --internal "$net"
+net=$(docker network create --internal echo-public-demo-ci)
+[[ -n "$net" && $(docker network inspect -f '{{.Internal}}' "$net") == true ]] || fail 'expected internal network.'
+
+# Temporary diagnostic for this PR: compare to an ordinary container restart.
+holder=$(docker create --init --pull never --network "$net" --entrypoint /bin/sleep "$image" infinity)
+docker start "$holder" >/dev/null
+before=$(network_identity "$holder")
+old_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.EndpointID}}{{end}}' "$holder")
+docker restart "$holder" >/dev/null
+after=$(network_identity "$holder")
+new_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.EndpointID}}{{end}}' "$holder")
+[[ ${#old_id} == 64 && ${#new_id} == 64 && "$old_id" != "$new_id" && "${before##*$'\n'}" != "${after##*$'\n'}" ]] || fail 'no endpoint or peer churn.'
+echo 'Control restart changed both the endpoint and host peer.'
+stop_exercise
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
 export PUBLIC_DEMO_LOG_MARKERS="$dir/markers"
@@ -47,13 +108,18 @@ grep -Fq 'Public demo requires matching build and production runtime flags.' "$d
 exercise() {
   criterion="$1" label="$2"
   shift 2
-  docker run -d --name "$name" --network "$net" \
+  # Keep the endpoint alive while the suites restart the actual app container.
+  holder=$(docker create --pull never --network "$net" --cap-drop ALL --entrypoint /bin/sleep "$image" infinity)
+  docker start "$holder" >/dev/null
+  app=$(docker create --pull never --name echo-public-demo --network "container:$holder" \
     -e HOSTNAME=0.0.0.0 -e AUTH_URL=https://127.0.0.1:8443 \
     -e ECHO_PUBLIC_DEMO=true -e USE_MOCK=true -e PRACTICE_AUTH_MODE=demo -e PRACTICE_STORAGE=memory \
     -e PRACTICE_TRANSCRIPTION_MODE=disabled -e ALLOW_LOCAL_TRANSCRIPTION=false -e ALLOW_LOCAL_GEMINI=false \
     -e NODE_OPTIONS=--import=/tmp/deny-egress.mjs \
-    -v "$PWD/tests/public-demo/deny-egress.mjs:/tmp/deny-egress.mjs:ro" "$@" "$image"
-  ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+    -v "$PWD/tests/public-demo/deny-egress.mjs:/tmp/deny-egress.mjs:ro" "$@" "$image")
+  docker start "$app" >/dev/null
+  check_network
+  local original_snapshot="$snapshot" original_start="$started" ip="${endpoint##*$'\t'}"
   node tests/public-demo/tls-proxy.mjs "$ip" "$dir/key.pem" "$dir/cert.pem" &
   proxy_pid=$!
   readiness=0
@@ -73,10 +139,11 @@ exercise() {
     tail -n 30 "$dir/app-$label" >&2
     fail "Playwright ($label) exited $result."
   fi
-  kill "$proxy_pid"
-  wait "$proxy_pid" || true
-  proxy_pid=
-  docker rm -f "$name"
+  check_network
+  [[ "$started" != "$original_start" ]] || fail 'expected a real application restart.'
+  [[ "$snapshot" == "$original_snapshot" ]] || fail 'test network changed across app restarts.'
+  stop_exercise || fail 'test teardown failed.'
+  printf 'Stable internal network across app restarts (%s).\n' "$label"
 }
 
 exercise --grep-invert regenerated

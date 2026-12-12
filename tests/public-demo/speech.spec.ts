@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import { getSampleContent } from "../../src/content/questions/demo-audio";
+import { openInitialPractice } from "./initial-practice-navigation";
 
 declare global {
   interface Window {
@@ -106,7 +107,7 @@ function watch(page: Page, origin: string) {
 }
 
 async function openSpeechPractice(page: Page) {
-  await page.goto("/practice");
+  await openInitialPractice(page);
   await expect(page.getByRole("region", { name: "Voice answer capture" })).toBeVisible();
   await expect(page.getByText("Browser speech", { exact: true })).toBeVisible();
   await expect(page.getByText(/Your browser turns your speech into text/)).toBeVisible();

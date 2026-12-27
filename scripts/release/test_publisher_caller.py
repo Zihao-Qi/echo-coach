@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 CI = Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml'
-PIN = '930766905c2e683b6eba93160adbd71909de9c34'
+PIN = '0ceeecb90ea724f7b62bb375ebefe877b524bde1'
 
 
 class CallerTests(unittest.TestCase):

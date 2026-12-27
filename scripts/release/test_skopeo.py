@@ -37,6 +37,33 @@ class InstallerTests(unittest.TestCase):
             "sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C bash -euo pipefail <<'ROOT'")
         self.assertTrue(self.script.endswith('\nROOT\n'))
 
+    def test_caller_parity_and_order(self):
+        ci = jobs('ci.yml')
+        manual = "github.event_name == 'workflow_dispatch'"
+        image, rehearse = ci['image'], ci['rehearse']
+        self.assertEqual(image['steps'][0]['id'], 'operation')
+        self.assertEqual(image['steps'][0]['if'], manual)
+        self.assertEqual(rehearse['if'], manual)
+        self.assertEqual(rehearse['needs'], ['checks', 'e2e', 'image'])
+        for job, index, script in [(image, 1, 'build-tested.sh'), (rehearse, 0, 'local-roundtrip.sh')]:
+            with self.subTest(script=script):
+                self.assertEqual(job['runs-on'], 'ubuntu-24.04')
+                steps = job['steps']
+                expected = dict(self.steps[1])
+                if job is image:
+                    expected['if'] = manual
+                self.assertEqual(steps[index], expected)
+                self.assertTrue(steps[index+1]['uses'].startswith('actions/checkout@'))
+                run = next(s for s in steps if 'bash scripts/release/' + script in s.get('run', ''))
+                if job is image:
+                    self.assertEqual(run['if'], manual)
+                    self.assertIn('candidate.py guard', steps[index+2]['run'])
+                for step in steps:
+                    if step is not steps[index]:
+                        self.assertNotIn('apt-get', step.get('run', ''))
+                before, sep, _ = (ROOT / 'scripts/release' / script).read_text().partition('\nskopeo ')
+                self.assertTrue(sep and before.endswith('\n' + CHECK))
+
     def exercise(self, case):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

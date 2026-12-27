@@ -19,6 +19,7 @@ base=$(python3 scripts/release/candidate.py base)
 sed -i "s|^FROM node:22-bookworm-slim AS |FROM $base AS |" "$ctx/Dockerfile"
 docker build --no-cache --platform linux/amd64 --build-arg NEXT_PUBLIC_ECHO_PUBLIC_DEMO=true -t echo-public:export "$ctx"
 # Convert to OCI *before* testing. Never assume conversion preserved a Docker manifest.
+test "$(dpkg-query -W -f='${Status} ${Version}' skopeo)" = 'install ok installed 1.13.3+ds1-2ubuntu0.24.04.3'
 skopeo copy --format oci docker-daemon:echo-public:export "oci-archive:$out/image.tar:public"
 python3 scripts/release/candidate.py record "$out"
 skopeo copy "oci-archive:$out/image.tar:public" docker-daemon:echo-public:under-test

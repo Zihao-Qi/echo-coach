@@ -98,11 +98,82 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
                 "$GITHUB_REPOSITORY_ID" != 1183699160 || "$GITHUB_REPOSITORY_OWNER_ID" != 35388022 ||
                 "$GITHUB_ACTOR_ID" != 35388022 || "$GITHUB_RUN_ATTEMPT" != 1 ||
-                "$ENABLED_STAGE" != "$REQUEST" || "$PUBLISHER_SHA" != 930766905c2e683b6eba93160adbd71909de9c34 ]]; then
+                "$ENABLED_STAGE" != "$REQUEST" || "$PUBLISHER_SHA" != 0ceeecb90ea724f7b62bb375ebefe877b524bde1 ]]; then
             echo 'Candidate operation disabled or not authorized. Use off for rehearsal.' >&2
             exit 1
           fi
           echo "stage=$REQUEST" >> "$GITHUB_OUTPUT"
+      - name: Install pinned Skopeo from signed Ubuntu archives
+        id: install_skopeo
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+        run: |
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C bash -euo pipefail <<'ROOT'
+          . /etc/os-release
+          [[ $ID == ubuntu && $VERSION_CODENAME == noble && $(dpkg --print-architecture) == amd64 ]]
+          test -r /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          pin=1.13.3+ds1-2ubuntu0.24.04.3
+          if state=$(dpkg-query -W -f='${Status} ${Version}' skopeo); then
+            dpkg --compare-versions "${state##* }" le "$pin" || { echo 'Refusing Skopeo downgrade.' >&2; exit 1; }
+          else
+            test "$?" = 1  # Not installed.
+          fi
+
+          dir=$(mktemp -d /tmp/echo-apt.XXXXXXXX)
+          cleanup() {
+            rc=$?
+            if ! rm -rf -- "$dir"; then
+              echo 'Failed to clean temporary APT files.' >&2
+              if (( rc == 0 )); then rc=1; fi
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          chmod 755 "$dir"
+          mkdir "$dir/empty" "$dir/lists" "$dir/archives"
+          for area in lists archives; do
+            install -d -m 700 -o _apt "$dir/$area/partial"
+          done
+          : > "$dir/blank"
+          cat > "$dir/ubuntu.list" <<'SOURCES'
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          SOURCES
+          # APT_CONFIG is read before system fragments, unlike command-line overrides.
+          export APT_CONFIG="$dir/apt.conf"
+          cat > "$APT_CONFIG" <<CONFIG
+          Dir::Etc::Parts "$dir/empty";
+          Dir::Etc::main "$dir/blank";
+          Dir::Etc::PreferencesParts "$dir/empty";
+          Dir::Etc::Preferences "$dir/blank";
+          Dir::Etc::sourceparts "$dir/empty";
+          Dir::Etc::sourcelist "$dir/ubuntu.list";
+          Dir::State::lists "$dir/lists";
+          Dir::Cache::archives "$dir/archives";
+          Dir::Cache::pkgcache "";
+          Dir::Cache::srcpkgcache "";
+          Acquire::AllowInsecureRepositories "false";
+          Acquire::AllowDowngradeToInsecureRepositories "false";
+          Acquire::https::Verify-Peer "true";
+          Acquire::https::Verify-Host "true";
+          Acquire::http::AllowRedirect "false";
+          Acquire::https::AllowRedirect "false";
+          Acquire::Check-Valid-Until "true";
+          APT::Get::AllowUnauthenticated "false";
+          APT::Update::Error-Mode "any";
+          CONFIG
+          chmod 644 "$dir/ubuntu.list" "$APT_CONFIG"
+          run_apt() {
+            apt-get "$@" 2>&1 | tee "$dir/log"
+            # APT can report either condition even with exit status zero.
+            if grep -Ei 'unsandboxed|cannot be downloaded' "$dir/log"; then exit 1; else test "$?" = 1; fi
+          }
+          run_apt update
+          run_apt install -y --reinstall "skopeo=$pin"
+          state=$(dpkg-query -W -f='${Status} ${Version}' skopeo)
+          test "$state" = "install ok installed $pin"
+          echo "Verified Ubuntu Skopeo $pin"
+          ROOT
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -176,7 +247,6 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
-          sudo apt-get update -qq && sudo apt-get install -y --reinstall skopeo
           bash scripts/release/build-tested.sh
       - name: Hand off only the tested public image and receipt
         if: github.event_name == 'workflow_dispatch'
@@ -204,6 +274,76 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Install pinned Skopeo from signed Ubuntu archives
+        id: install_skopeo
+        run: |
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C bash -euo pipefail <<'ROOT'
+          . /etc/os-release
+          [[ $ID == ubuntu && $VERSION_CODENAME == noble && $(dpkg --print-architecture) == amd64 ]]
+          test -r /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          pin=1.13.3+ds1-2ubuntu0.24.04.3
+          if state=$(dpkg-query -W -f='${Status} ${Version}' skopeo); then
+            dpkg --compare-versions "${state##* }" le "$pin" || { echo 'Refusing Skopeo downgrade.' >&2; exit 1; }
+          else
+            test "$?" = 1  # Not installed.
+          fi
+
+          dir=$(mktemp -d /tmp/echo-apt.XXXXXXXX)
+          cleanup() {
+            rc=$?
+            if ! rm -rf -- "$dir"; then
+              echo 'Failed to clean temporary APT files.' >&2
+              if (( rc == 0 )); then rc=1; fi
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          chmod 755 "$dir"
+          mkdir "$dir/empty" "$dir/lists" "$dir/archives"
+          for area in lists archives; do
+            install -d -m 700 -o _apt "$dir/$area/partial"
+          done
+          : > "$dir/blank"
+          cat > "$dir/ubuntu.list" <<'SOURCES'
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          SOURCES
+          # APT_CONFIG is read before system fragments, unlike command-line overrides.
+          export APT_CONFIG="$dir/apt.conf"
+          cat > "$APT_CONFIG" <<CONFIG
+          Dir::Etc::Parts "$dir/empty";
+          Dir::Etc::main "$dir/blank";
+          Dir::Etc::PreferencesParts "$dir/empty";
+          Dir::Etc::Preferences "$dir/blank";
+          Dir::Etc::sourceparts "$dir/empty";
+          Dir::Etc::sourcelist "$dir/ubuntu.list";
+          Dir::State::lists "$dir/lists";
+          Dir::Cache::archives "$dir/archives";
+          Dir::Cache::pkgcache "";
+          Dir::Cache::srcpkgcache "";
+          Acquire::AllowInsecureRepositories "false";
+          Acquire::AllowDowngradeToInsecureRepositories "false";
+          Acquire::https::Verify-Peer "true";
+          Acquire::https::Verify-Host "true";
+          Acquire::http::AllowRedirect "false";
+          Acquire::https::AllowRedirect "false";
+          Acquire::Check-Valid-Until "true";
+          APT::Get::AllowUnauthenticated "false";
+          APT::Update::Error-Mode "any";
+          CONFIG
+          chmod 644 "$dir/ubuntu.list" "$APT_CONFIG"
+          run_apt() {
+            apt-get "$@" 2>&1 | tee "$dir/log"
+            # APT can report either condition even with exit status zero.
+            if grep -Ei 'unsandboxed|cannot be downloaded' "$dir/log"; then exit 1; else test "$?" = 1; fi
+          }
+          run_apt update
+          run_apt install -y --reinstall "skopeo=$pin"
+          state=$(dpkg-query -W -f='${Status} ${Version}' skopeo)
+          test "$state" = "install ok installed $pin"
+          echo "Verified Ubuntu Skopeo $pin"
+          ROOT
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -223,7 +363,6 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           export MAIN_TIP=$(git ls-remote origin refs/heads/main | cut -f1)
-          sudo apt-get update -qq && sudo apt-get install -y --reinstall skopeo
           bash scripts/release/local-roundtrip.sh
 
   publisher:
@@ -236,12 +375,12 @@ jobs:
       (inputs.publish_candidate == 'claims' || inputs.publish_candidate == 'publish') &&
       needs.image.outputs.requested_stage == inputs.publish_candidate &&
       vars.CANDIDATE_STAGE == inputs.publish_candidate &&
-      vars.CANDIDATE_PUBLISHER_SHA == '930766905c2e683b6eba93160adbd71909de9c34'
+      vars.CANDIDATE_PUBLISHER_SHA == '0ceeecb90ea724f7b62bb375ebefe877b524bde1'
     permissions:
       contents: read
       actions: read
       id-token: write
-    uses: Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@930766905c2e683b6eba93160adbd71909de9c34
+    uses: Zihao-Qi/echo-coach/.github/workflows/candidate-publisher.yml@0ceeecb90ea724f7b62bb375ebefe877b524bde1
     secrets:
       CANDIDATE_PROVIDER: ${{ secrets.CANDIDATE_PROVIDER }}
       CANDIDATE_IMAGE_PATH: ${{ secrets.CANDIDATE_IMAGE_PATH }}

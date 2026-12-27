@@ -9,6 +9,7 @@ registry=registry@sha256:46faa9a1ae6813194b53921a370f2f4f8c5e1aae228a89bceafef58
 docker run -d --name rehearsal-registry -p 127.0.0.1:5500:5000 "$registry"
 trap 'docker rm -fv rehearsal-registry >/dev/null' EXIT
 curl --fail --silent --retry 10 --retry-connrefused http://127.0.0.1:5500/v2/ >/dev/null
+test "$(dpkg-query -W -f='${Status} ${Version}' skopeo)" = 'install ok installed 1.13.3+ds1-2ubuntu0.24.04.3'
 skopeo copy --preserve-digests --dest-tls-verify=false "oci-archive:$out/image.tar:public" "docker://$repo:candidate"
 # Pull by manifest digest, not tag; hash the fetched manifest and each referenced blob.
 back=$(mktemp -d)

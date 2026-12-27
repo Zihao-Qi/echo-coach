@@ -105,7 +105,7 @@ jobs:
           echo "stage=$REQUEST" >> "$GITHUB_OUTPUT"
       - name: Install pinned Skopeo from signed Ubuntu archives
         id: install_skopeo
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C bash -euo pipefail <<'ROOT'
           . /etc/os-release

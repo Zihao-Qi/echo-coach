@@ -51,7 +51,7 @@ class InstallerTests(unittest.TestCase):
                 steps = job['steps']
                 expected = dict(self.steps[1])
                 if job is image:
-                    expected['if'] = manual + " || github.event_name == 'pull_request'"
+                    expected['if'] = manual
                 self.assertEqual(steps[index], expected)
                 self.assertTrue(steps[index+1]['uses'].startswith('actions/checkout@'))
                 run = next(s for s in steps if 'bash scripts/release/' + script in s.get('run', ''))

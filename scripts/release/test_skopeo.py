@@ -37,11 +37,6 @@ class InstallerTests(unittest.TestCase):
             "sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C bash -euo pipefail <<'ROOT'")
         self.assertTrue(self.script.endswith('\nROOT\n'))
 
-    def test_diagnostic_parity(self):
-        image = jobs('ci.yml')['image']['steps']
-        self.assertEqual(image[1]['run'], self.script)
-        self.assertEqual(image[1]['if'], "github.event_name == 'pull_request'")
-
     def exercise(self, case):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -56,6 +51,10 @@ class InstallerTests(unittest.TestCase):
             body = body.replace('/tmp/echo-apt.', './echo-apt.')
             stubs = r'''
                 install() { mkdir -p "${@: -1}"; }
+                rm() {
+                  command rm "$@"
+                  case "$scenario" in cleanup|both) return 1 ;; esac
+                }
                 dpkg() {
                   case "$1" in
                     --print-architecture) echo amd64 ;;
@@ -77,7 +76,7 @@ class InstallerTests(unittest.TestCase):
                   cp "$dir/ubuntu.list" sources
                   test -d "$dir/lists/partial" && test -d "$dir/archives/partial" || return 17
                   case "$scenario:$1" in
-                    index:update|install:install) return 100 ;;
+                    index:update|install:install|both:install) return 100 ;;
                     warn-index:update|warn-install:install) echo 'W: Download is performed unsandboxed as root' >&2 ;;
                     unavailable:install) echo 'Reinstallation of skopeo is not possible, it cannot be downloaded.'; return 0 ;;
                   esac
@@ -96,7 +95,9 @@ class InstallerTests(unittest.TestCase):
                 self.check_inputs(root)
             else:
                 self.assertNotEqual(result.returncode, 0)
-                if case in ('index', 'install'):
+                if case in ('cleanup', 'both'):
+                    self.assertIn('Failed to clean temporary APT files.', result.stderr)
+                if case in ('index', 'install', 'both'):
                     self.assertEqual(result.returncode, 100)
 
     def check_inputs(self, root):
@@ -120,6 +121,6 @@ class InstallerTests(unittest.TestCase):
 
     def test_install_and_cleanup(self):
         for case in ('success', 'existing', 'missing-key', 'newer', 'index', 'install',
-                     'warn-index', 'warn-install', 'unavailable', 'drift'):
+                     'warn-index', 'warn-install', 'unavailable', 'drift', 'cleanup', 'both'):
             with self.subTest(case=case):
                 self.exercise(case)

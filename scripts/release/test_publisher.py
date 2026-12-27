@@ -85,7 +85,10 @@ class PublisherTests(unittest.TestCase):
             (data/'image.tar').write_bytes(b'archive'); components=root/'returned'; components.mkdir()
             for name,body in [('manifest.json',manifest),(sha(config)[7:],config),(sha(layer)[7:],layer)]:
                 (components/name).write_bytes(body)
-            # Stub only the OCI transport. The shell still hashes every byte itself.
+            # Stub the installed package and OCI transport. The shell hashes every byte itself.
+            query = root / 'dpkg-query'
+            query.write_text("#!/bin/sh\necho 'install ok installed 1.13.3+ds1-2ubuntu0.24.04.3'\n")
+            query.chmod(0o700)
             tool=root/'skopeo'; tool.write_text('#!/bin/bash\nset -eu\ntest "$1" = copy && test "$2" = --preserve-digests && test "$3" = oci-archive:image.tar:public\ncp "$RUNNER_TEMP"/returned/* "${4#dir:}/"\n'); tool.chmod(0o700)
             record=dict(repository='repo',commit='a'*40,run_id='9',attempt='1',platform='linux/amd64',
                         archive=sha(b'archive'),config=sha(config),manifest=sha(manifest),layers=[sha(layer)],diff_ids=[sha(b'diff')])
@@ -100,3 +103,6 @@ class PublisherTests(unittest.TestCase):
                         ('manifest',sha(b'x')),('config',sha(b'x')),('archive',sha(b'x')),('layers',[sha(b'x')]),('diff_ids',[sha(b'x')])]:
                 with self.subTest(k=k): run({**record,k:v},False)
             (components/sha(layer)[7:]).write_bytes(b'corrupt'); run(record,False)
+            (components/sha(layer)[7:]).write_bytes(layer)
+            query.write_text("#!/bin/sh\necho 'install ok installed 99'\n")
+            run(record,False)

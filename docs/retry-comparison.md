@@ -5,7 +5,9 @@
 - Retrying a question passes the actual earlier candidate answer into the existing evaluation call. No second generation call is introduced.
 - The server resolves the baseline from the owner-scoped repository and checks the question before generation. The browser submits only the earlier attempt ID, not trusted baseline text.
 - Structured comparison contains a summary, up to three evidence-backed changes (improvement, regression, or neutral), and a next focus.
-- Before/after quotations must be literal substrings of the correct submitted answers. Empty/whitespace-only evidence is rejected. Whitespace-normalized identical excerpts cannot claim improvement/regression.
+- Before/after quotations must occur in the correct submitted answers. Only quotation-mark style (curly or straight) and the length and kind of whitespace may differ; letter case and everything else must match. The stored and displayed quote is always the candidate's own text.
+- If any before/after quotation does not match, is whitespace-only, or claims an improvement or regression from identical text (ignoring the same differences), the whole comparison is removed, because its summary and next focus can repeat the bad claim. The rest of the evaluation is kept, and **Limits** says that some feedback was left out. An evaluation whose quotes all fail is still rejected. See [keep-feedback-and-drafts.md](keep-feedback-and-drafts.md).
+- Without a comparison, the page says that an unchanged answer does not demonstrate improvement only when both answers are loaded and are the same apart from whitespace. It invites the visitor to compare the answers only when both are loaded.
 - First attempts and unchanged answers have no comparison. Demo feedback explicitly does not assess improvement.
 - Original answers remain unchanged. Personal-story rewrite and unverifiable-correctness guards remain in place.
 - Comparisons are stored with the evaluation and linked through `previousAttemptId`. Earlier stored evaluations without comparison still render.

@@ -22,7 +22,7 @@ export class GeminiPracticeEvaluator implements AnswerEvaluator {
     const request = evaluationRequest(question, answer, previous);
     const response = await this.generate({ model: this.model, contents: request.contents[0].parts[0].text,
       config: { ...request.generationConfig, thinkingConfig: { thinkingLevel: ThinkingLevel[request.generationConfig.thinkingConfig.thinkingLevel] }, systemInstruction: request.systemInstruction.parts[0].text } });
-    const result = evaluationResult(response);
+    const result = evaluationResult(response, question);
     this.usage = result.usage;
     return result.evaluation;
   }

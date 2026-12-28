@@ -29,7 +29,7 @@ test("SDK and REST use the same question, schema, instruction, generation settin
     assert.equal("$schema" in generationConfig.responseJsonSchema, false);
     return body;
   });
-  const browser = evaluationResult(JSON.parse(JSON.stringify(body)));
+  const browser = evaluationResult(JSON.parse(JSON.stringify(body)), question);
   assert.deepEqual(await server.evaluate(question, answer, earlier), browser.evaluation);
   assert.deepEqual(server.usage, browser.usage);
 });
@@ -41,15 +41,15 @@ test("REST ignores thought text and rejects blocked, missing, incomplete and mal
   assert.equal(responseText({ candidates: [{ finishReason: "STOP" }] }, true), "");
   for (const body of [{}, { promptFeedback: { blockReason: "SAFETY" } }]) assert.throws(() => responseText(body), /didn't return a usable answer/);
   assert.throws(() => responseText({ candidates: [{ finishReason: "MAX_TOKENS" }] }), /couldn't be used/);
-  assert.throws(() => evaluationResult({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "{}" }] } }] }), /couldn't be used/);
+  assert.throws(() => evaluationResult({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "{}" }] } }] }, question), /couldn't be used/);
 });
 
-test("the shared guard rejects invented quotes and neutralizes identical retries and behavioral rewrites", async () => {
+test("the shared guard removes invented quotes and neutralizes identical retries and behavioral rewrites", async () => {
   const behavioral = starterQuestions.find(q => q.track === "behavioral")!;
   const fixture = await new DemoPracticeEvaluator().evaluate(behavioral, answer);
   fixture.comparison = { summary: "Improved", changes: [], nextFocus: "More detail" };
   fixture.suggestedAnswer = "Invented story";
-  const parsed = evaluationResult({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(fixture) }] } }] });
+  const parsed = evaluationResult({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(fixture) }] } }] }, behavioral);
   const prior = { ...earlier, questionId: behavioral.id };
   const evaluate = () => evaluateAttempt(behavioral, { questionId: behavioral.id, answer, previousAttemptId: prior.id }, { mode: "gemini", model: "test", async evaluate() { return parsed.evaluation; } }, prior);
   const attempt = await evaluate();
@@ -57,7 +57,9 @@ test("the shared guard rejects invented quotes and neutralizes identical retries
   assert.equal(attempt.evaluation.criteria!.correctness.status, "not-assessable");
   assert.doesNotMatch(attempt.evaluation.suggestedAnswer, /Invented story/);
   parsed.evaluation.strengths.push({ observation: "Fake", excerpt: "never said this" });
-  await assert.rejects(evaluate(), /not present/);
+  const repaired = await evaluate();
+  assert.equal(repaired.evaluation.strengths.length, 1);
+  assert.doesNotMatch(JSON.stringify(repaired.evaluation), /never said this|Fake/);
 });
 
 test("raw PCM wraps as WAV, and WAV parsing respects padded RIFF chunks and data bounds", async () => {

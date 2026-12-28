@@ -43,7 +43,7 @@ The owner's approval of this spec covers all three. Deployment happens after sta
   - In the EEA, Switzerland and the UK, the paid-service data terms apply to all use.
 - **Shared evaluation logic:**
   - The evaluation instruction, response schema, parser and submission schema are plain TypeScript. The server's evaluator calls `gemini-3.8-flash` (the owner's choice) with thinking LOW, at most 4,096 output tokens and a JSON response schema, and requires `finishReason` STOP.
-  - `evaluateAttempt` then applies guards: excerpts must come from the answer, behavioral questions get no rewrite, and identical answers get no comparison. It imports `node:crypto` only for `randomUUID`.
+  - `evaluateAttempt` then applies guards: feedback whose excerpt isn't in the answer is removed (see [keep-feedback-and-drafts.md](keep-feedback-and-drafts.md)), behavioral questions get no rewrite, and identical answers get no comparison. It imports `node:crypto` only for `randomUUID`.
 - **Server trust:** the server never accepts feedback written by the client. The public server keeps sample attempts in memory per session cookie.
 - **Evaluation output:** `AnswerEvaluation` already includes `suggestedAnswer` (shown as "Optional suggested answer" outside the demo), `followUp` and `comparison`.
 - **Audio player:**
@@ -204,7 +204,7 @@ They also assert no hydration warnings, no request with audio, and no request to
 ### History in key mode
 
 - Key-mode attempts and their feedback are kept in `sessionStorage` for this tab: they survive a refresh and are deleted when the tab closes. The attempt list, retry comparison and recap read them in key mode.
-- **Storage failures:** if storage is full or unavailable, the attempt stays in page memory and the visitor sees "This attempt can't be saved for a refresh." Corrupt stored data is ignored and reported once.
+- **Storage failures:** if storage is full or unavailable, the attempt stays in page memory and the visitor sees "This attempt can't be saved for a refresh." Corrupt stored data is ignored and reported once. An attempt that couldn't be read back is never written, so it can't hide the attempts already saved.
 
 ### Audio for the suggested answer
 
@@ -248,7 +248,7 @@ Errors are classified by HTTP status and Gemini's `error.status` / `details[].re
 | 5xx (`INTERNAL`, `UNAVAILABLE`) | "Gemini is temporarily unavailable. Try again." |
 | Timeout or network error | "Couldn't reach Google. Try again." |
 | Blocked or empty response (`blockReason`, no candidate) | "Gemini didn't return a usable answer for this text." |
-| Malformed output, a guard rejection, or a non-STOP finish | "Gemini's response couldn't be used. Try again." |
+| Malformed output, feedback whose quotes all fail to match the answer, or a non-STOP finish | "Gemini's response couldn't be used. Try again." |
 
 Raw error text from Google is never shown or logged. **Remove key** is offered on failures during practice. In the key dialog, before anything is stored, the same messages appear without it. TTS quota and permission errors follow the audio rule above.
 
@@ -256,7 +256,7 @@ Raw error text from Google is never shown or logged. **Remove key** is offered o
 
 **Unit tests:**
 - The shared request builder and parser give identical requests and results for the server path and the browser path.
-- Guards in the browser path: excerpt rejection, the behavioral override, and identical answers.
+- Guards in the browser path: removing feedback with unmatched excerpts, rejecting it when none match, the behavioral override, and identical answers.
 - REST parsing: responses with `{ thought: true }` parts, for feedback and transcription; a missing candidate; `blockReason`; a non-STOP finish.
 - Audio: raw PCM gets a valid WAV header; a valid WAV passes through; odd lengths, empty audio, out-of-range rates and wrong formats are rejected.
 - Key store: memory by default; `localStorage` only with Remember; Remove clears both; the `storage` event works.

@@ -8,10 +8,13 @@ import type { AnswerEvaluator } from "../../../application/ports/answer-evaluato
 import { MODEL, generate } from "./transport";
 
 export const HISTORY_SLOT = "echo.gemini.history.v1";
-const stored = z.array(z.object({ id: z.uuid(), questionId: z.string(), rootQuestionId: z.string(), followUpOfAttemptId: z.uuid().optional(), previousAttemptId: z.uuid().optional(), answer: z.string(), submittedAt: z.iso.datetime(),
+const record = z.object({ id: z.uuid(), questionId: z.string(), rootQuestionId: z.string(), followUpOfAttemptId: z.uuid().optional(), previousAttemptId: z.uuid().optional(), answer: z.string(), submittedAt: z.iso.datetime(),
   questionSnapshot: z.object({ id: z.string(), origin: z.enum(["curated", "follow-up"]).optional(), track: z.enum(["ai-ml", "swe", "behavioral"]), prompt: z.string(), intent: z.string(), competency: z.string(), hints: z.array(z.string()), rubric: z.object({ version: z.string(), expectedConcepts: z.array(z.string()), commonPitfalls: z.array(z.string()) }) }),
   evaluation: evaluationResponseSchema, provenance: z.object({ mode: z.literal("gemini"), model: z.string(), thinkingLevel: z.literal("low"), promptVersion: z.string(), rubricVersion: z.string(), usage: z.object({ inputTokens: z.number(), outputTokens: z.number(), thinkingTokens: z.number(), totalTokens: z.number() }).optional() }),
-}));
+});
+const stored = z.array(record);
+// Checked as it would be read back: one unreadable record would hide the whole saved history.
+const readable = (attempt: AnswerAttempt) => record.safeParse(JSON.parse(JSON.stringify(attempt))).success;
 export function createKeyHistory(storage: () => Pick<Storage, "getItem" | "setItem">) {
   let attempts: AnswerAttempt[] | undefined;
   let notice = "";
@@ -30,7 +33,10 @@ export function createKeyHistory(storage: () => Pick<Storage, "getItem" | "setIt
     historyNotice() { const message = notice; notice = ""; return message; },
     saveAttempt(attempt: AnswerAttempt) {
       attempts = [...localHistory(), attempt];
-      try { storage().setItem(HISTORY_SLOT, JSON.stringify(attempts)); }
+      try {
+        if (!readable(attempt)) throw new Error("Unreadable attempt.");
+        storage().setItem(HISTORY_SLOT, JSON.stringify(attempts.filter(readable)));
+      }
       catch { notice = "This attempt can't be saved for a refresh."; }
     },
   };
@@ -52,7 +58,7 @@ export async function evaluateLocally(data: z.input<typeof submissionSchema>, si
   if (input.previousAttemptId && (!previous || previous.questionId !== question.id || previous.followUpOfAttemptId !== input.followUpOfAttemptId)) throw malformed();
   let usage: AnswerAttempt["provenance"]["usage"];
   const evaluator: AnswerEvaluator = { get usage() { return usage; }, mode: "gemini", model: MODEL, thinkingLevel: "low", async evaluate(q, answer, prior) {
-    const result = evaluationResult(await generate(evaluationRequest(q, answer, prior), signal));
+    const result = evaluationResult(await generate(evaluationRequest(q, answer, prior), signal), q);
     usage = result.usage; return result.evaluation;
   } };
   try { return await evaluateAttempt(question, input, evaluator, previous); }

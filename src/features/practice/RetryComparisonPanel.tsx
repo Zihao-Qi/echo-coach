@@ -1,11 +1,15 @@
+import { collapseWhitespace } from "../../domain/interview/evidence";
 import type { AnswerAttempt } from "../../domain/interview/practice";
 
 export function RetryComparisonPanel({
   attempt,
   previousNumber,
+  previousAnswer,
 }: {
   attempt: AnswerAttempt;
   previousNumber?: number;
+  /** The linked earlier answer, once it has loaded. */
+  previousAnswer?: string;
 }) {
   if (!attempt.previousAttemptId) return null;
   const comparison = attempt.evaluation.comparison;
@@ -15,8 +19,11 @@ export function RetryComparisonPanel({
   if (!comparison)
     return (
       <p className="mt-4 border-b border-line pb-4 text-sm leading-6 text-muted">
-        No model comparison is available for this retry. An unchanged answer
-        does not demonstrate improvement. Compare the submitted answers above.
+        No model comparison is available for this retry.
+        {previousAnswer !== undefined &&
+          collapseWhitespace(previousAnswer) === collapseWhitespace(attempt.answer) &&
+          " An unchanged answer does not demonstrate improvement."}
+        {previousAnswer !== undefined && " Compare the submitted answers above."}
       </p>
     );
   return (
@@ -44,13 +51,13 @@ export function RetryComparisonPanel({
               </h5>
               <p className="mt-2 text-sm leading-6">{change.observation}</p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <blockquote className="border-l-2 border-line pl-3 text-sm leading-6">
+                <blockquote className="whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-sm leading-6">
                   <span className="block text-xs font-semibold text-muted">
                     Before
                   </span>
                   “{change.beforeExcerpt}”
                 </blockquote>
-                <blockquote className="border-l-2 border-line pl-3 text-sm leading-6">
+                <blockquote className="whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-sm leading-6">
                   <span className="block text-xs font-semibold text-muted">
                     After
                   </span>

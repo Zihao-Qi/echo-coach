@@ -14,7 +14,7 @@ export const EVALUATION_INSTRUCTION = [
   "Each strength and criterion excerpt must be an EXACT substring of candidateAnswer. A criterion excerpt may be empty if there is no evidence. Never correct or paraphrase quoted evidence.",
   "Give one or two priority gaps and at most three actionable next steps. Tie observations to the question and answer, not generic encouragement.",
   "A suggested answer may correct technical concepts. Independently check every technical statement you add: distinguish the cost of a full operation from a single step, and qualify implementation-dependent claims.",
-  "For behavioral questions, suggestedAnswer must be exactly candidateAnswer. Do not add a narrative, completed tests, outcomes, grades, team ownership, impact, or inferred learning. Put requests for missing facts in nextSteps instead.",
+  "For behavioral questions and their follow-ups, suggestedAnswer must be exactly \"No rewrite.\" Do not copy candidateAnswer or add a narrative, completed tests, outcomes, grades, team ownership, impact, or inferred learning. Put requests for missing facts in nextSteps instead.",
   "Judge each criterion independently: incorrect content does not automatically mean poor organization. A correct answer can have no gaps; mark optional enrichment as optional rather than inventing an error.",
   "Express uncertainty about missing information, not speculation about the candidate's ability or mindset. Do not assume domain-specific error costs without context. Keep observations short and technical suggested answers under 200 words.",
   "When previousAnswer is null, comparison must be null. If candidateAnswer is identical to previousAnswer.answer, comparison must also be null.",
@@ -63,11 +63,17 @@ export function responseText(response: GeminiResponse, allowEmpty = false) {
   if (!parts.length && !allowEmpty) throw unusable();
   return parts.map(part => part.text).join("");
 }
-export function evaluationResult(response: GeminiResponse) {
+/** Token counts are optional. One invalid count drops the group instead of being shown or saved. */
+function reportedUsage(m: GeminiResponse["usageMetadata"]) {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return undefined;
+  const { promptTokenCount: inputTokens = 0, candidatesTokenCount: outputTokens = 0, thoughtsTokenCount: thinkingTokens = 0, totalTokenCount: totalTokens = 0 } = m;
+  const usage = { inputTokens, outputTokens, thinkingTokens, totalTokens };
+  return Object.values(usage).every((count) => Number.isFinite(count) && count >= 0) ? usage : undefined;
+}
+export function evaluationResult(response: GeminiResponse, question: Pick<InterviewQuestion, "track">) {
   const text = responseText(response);
   if (!text.trim()) throw unusable();
-  const m = response.usageMetadata;
   try {
-    return { evaluation: parseEvaluation(JSON.parse(text)), usage: m && { inputTokens: m.promptTokenCount || 0, outputTokens: m.candidatesTokenCount || 0, thinkingTokens: m.thoughtsTokenCount || 0, totalTokens: m.totalTokenCount || 0 } };
+    return { evaluation: parseEvaluation(JSON.parse(text), question), usage: reportedUsage(response.usageMetadata) };
   } catch { throw malformed(); }
 }

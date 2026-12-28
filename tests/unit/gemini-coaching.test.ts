@@ -53,6 +53,7 @@ test("malformed, truncated, and invented-quotation responses are rejected withou
     await assert.rejects(evaluateAttempt(question, { questionId: question.id, answer }, evaluator));
   }
   const fixture = await new DemoPracticeEvaluator().evaluate(question, answer);
+  fixture.strengths = [];
   fixture.criteria!.correctness.excerpt = "I am a world expert";
   const evaluator = new GeminiPracticeEvaluator("test", "unused", async () => response(JSON.stringify(fixture)));
   await assert.rejects(evaluateAttempt(question, { questionId: question.id, answer }, evaluator), /not present/);

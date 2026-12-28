@@ -4,6 +4,7 @@ import { encodeCanonicalWav } from "../../src/domain/audio/canonical-wav";
 import type { AnswerEvaluation, InterviewQuestion } from "../../src/domain/interview/practice";
 import { KEY_SLOT } from "../../src/features/practice/key/key-store";
 import { HISTORY_SLOT } from "../../src/features/practice/key/history";
+import { openInitialPractice } from "./initial-practice-navigation";
 
 const sentinel = "SYNTHETIC_BYOK_HEADER_ONLY_MARKER";
 const google = "https://generativelanguage.googleapis.com";
@@ -145,7 +146,8 @@ test("key mode uses only Gemini for feedback, retries, follow-ups, audio and loc
 });
 
 test("dialog cancellation, rejection, timeout and successful tab-only use", async ({ page, baseURL }) => {
-  const seen = await setup(page, baseURL!); await page.goto("/practice");
+  const seen = await setup(page, baseURL!);
+  await openInitialPractice(page);
   const gate = deferred(), pending = deferred();
   seen.setOverride(async route => { pending.release(); await gate.wait; await route.fulfill({ json: { name: "models/gemini-3.8-flash" } }).catch(() => {}); });
   await openKey(page); await button(page, "Use key").click(); await pending.wait;

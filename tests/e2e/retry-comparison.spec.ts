@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { evaluateAttempt } from "../../src/application/workflows/evaluate-attempt";
 import { DemoPracticeEvaluator } from "../../src/infrastructure/ai/demo/practice-evaluator";
 import { starterQuestions } from "../../src/content/questions/starter-bank";
 import type { AttemptRecord } from "../../src/domain/interview/attempt-record";
@@ -89,6 +90,53 @@ test("historical retries without comparison remain readable", async ({ page }) =
   await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
   await expect(page.getByRole("button", {name:"Attempt 1",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(shortcut).toHaveCount(0);
+});
+
+test("feedback repaired after a bad quote stays readable and says what was left out", async ({ page }) => {
+  const first = await record("00000000-0000-4000-8000-000000000091", before, 1);
+  const answer = "I’d keep the hash map.\n\nIt has   expected constant time, but collisions cost more.";
+  const fixture = await new DemoPracticeEvaluator().evaluate(question, answer);
+  const evaluation = {
+    ...fixture, uncertainty: [], nextSteps: ["Name one workload that needs ordering."],
+    strengths: [{ observation: "Invented strength.", excerpt: "I shipped it to production" }],
+    criteria: { ...fixture.criteria!,
+      reasoning: { status: "effective" as const, observation: "Names the cost.", excerpt: "I'd keep the hash map. It has expected constant time" },
+      evidence: { status: "effective" as const, observation: "Invented rating.", excerpt: "I measured it" } },
+    comparison: { summary: "Invented summary.", changes: [{ kind: "improvement" as const, observation: "Invented change.", beforeExcerpt: "never said", afterExcerpt: "hash map" }], nextFocus: "Invented focus." },
+  };
+  const attempt = await evaluateAttempt(question, { questionId: question.id, answer, previousAttemptId: first.id },
+    { mode: "gemini", model: "offline-browser-fixture", thinkingLevel: "low", evaluate: async () => evaluation }, { ...first });
+  await history(page, [{ ...attempt, id: "00000000-0000-4000-8000-000000000092", submittedAt: "2026-01-01T00:00:02.000Z", status: "completed" }, first]);
+  const feedback = page.getByRole("region", { name: "Answer feedback" });
+  const quote = feedback.locator("blockquote").filter({ hasText: "keep the hash map" });
+  // innerText reflects what is on screen, so collapsed spacing would fail here.
+  expect(await quote.innerText()).toBe("“I’d keep the hash map.\n\nIt has   expected constant time”");
+  await expect(feedback.getByRole("heading", { name: "Criteria" })).toBeVisible();
+  await expect(feedback.getByRole("heading", { name: "What to build on" })).toHaveCount(0);
+  await expect(feedback).toContainText("This rating was left out because it couldn't be checked against your answer.");
+  await expect(feedback).toContainText("Some feedback was left out because it couldn't be checked against your answer.");
+  await expect(feedback).not.toContainText("Invented");
+  await page.getByRole("button", { name: "Edit answer", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Focus for this retry" })).toContainText("Name one workload that needs ordering.");
+});
+
+test("a missing comparison is described only by what is known about both answers", async ({ page }) => {
+  const message = page.getByText("No model comparison is available for this retry.", { exact: false });
+  const unchanged = "An unchanged answer does not demonstrate improvement.", compare = "Compare the submitted answers above.";
+  const first = await record("00000000-0000-4000-8000-000000000093", before, 1);
+  const retry = async (answer: string) => ({ ...await record("00000000-0000-4000-8000-000000000094", answer, 2, first.id) });
+  await history(page, [await retry(before.replaceAll(" ", "  ")), first]);
+  await expect(message).toContainText(unchanged);
+  await expect(message).toContainText(compare);
+  await page.unrouteAll();
+  await history(page, [await retry(after), first]);
+  await expect(message).toContainText(compare);
+  await expect(message).not.toContainText(unchanged);
+  await page.unrouteAll();
+  await page.route(`**/api/practice/attempts/${first.id}`, (route) => route.fulfill({ status: 503, json: { error: "Baseline temporarily unavailable." } }));
+  await history(page, [await retry(after)]);
+  await expect(page.getByText("Baseline temporarily unavailable.", { exact: false })).toBeVisible();
+  await expect(message).toHaveText("No model comparison is available for this retry.");
 });
 
 test("a linked baseline outside the loaded page can be loaded independently and retried", async ({ page }) => {

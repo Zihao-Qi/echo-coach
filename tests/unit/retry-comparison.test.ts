@@ -31,14 +31,15 @@ test("comparison uses exact excerpts from their respective submitted answers", a
   assert.equal(result.evaluation.comparison?.changes[0].kind, "improvement");
 });
 
-test("fabricated or swapped before/after excerpts are rejected", async () => {
+test("fabricated or swapped before/after excerpts remove the comparison", async () => {
   const base = previous();
   for (const changes of [
     [{ ...comparison().changes[0], beforeExcerpt: "I deployed a production system" }],
     [{ ...comparison().changes[0], beforeExcerpt: "O(log n) binary search", afterExcerpt: "O(1) binary search" }],
   ]) {
     const evaluator = await evaluatorFor(after, { ...comparison(), changes });
-    await assert.rejects(evaluateAttempt(question, { questionId: question.id, answer: after, previousAttemptId: base.id }, evaluator, base), /correct answer/);
+    const result = await evaluateAttempt(question, { questionId: question.id, answer: after, previousAttemptId: base.id }, evaluator, base);
+    assert.equal(result.evaluation.comparison, null);
   }
 });
 
@@ -55,19 +56,21 @@ test("identical quoted evidence cannot be labeled improved or regressed", async 
   const base = previous();
   const retry = comparison(); retry.changes[0].beforeExcerpt = "A sorted array"; retry.changes[0].afterExcerpt = "A sorted array";
   const evaluator = await evaluatorFor(after, retry);
-  await assert.rejects(evaluateAttempt(question, { questionId: question.id, answer: after, previousAttemptId: base.id }, evaluator, base), /identical evidence/);
+  const result = await evaluateAttempt(question, { questionId: question.id, answer: after, previousAttemptId: base.id }, evaluator, base);
+  assert.equal(result.evaluation.comparison, null);
 });
 
 test("whitespace cannot fake evidence changes or count as quoted content", async () => {
   const base = previous();
   const formatted = before.replace("O(1)", " O(1)") + " This extra sentence is unrelated.";
-  for (const [beforeExcerpt, afterExcerpt, message] of [
-    ["O(1) binary search", " O(1) binary search", /identical evidence/],
-    [" ", " ", /non-whitespace/],
+  for (const [beforeExcerpt, afterExcerpt] of [
+    ["O(1) binary search", " O(1) binary search"],
+    [" ", " "],
   ] as const) {
     const retry = comparison(); retry.changes[0].beforeExcerpt = beforeExcerpt; retry.changes[0].afterExcerpt = afterExcerpt;
     const evaluator = await evaluatorFor(formatted, retry);
-    await assert.rejects(evaluateAttempt(question, { questionId: question.id, answer: formatted, previousAttemptId: base.id }, evaluator, base), message);
+    const result = await evaluateAttempt(question, { questionId: question.id, answer: formatted, previousAttemptId: base.id }, evaluator, base);
+    assert.equal(result.evaluation.comparison, null);
   }
   const whitespaceOnly = before.replaceAll(" ", "  ");
   const result = await evaluateAttempt(question, { questionId: question.id, answer: whitespaceOnly, previousAttemptId: base.id }, await evaluatorFor(whitespaceOnly, comparison()), base);

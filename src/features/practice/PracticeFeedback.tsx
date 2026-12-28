@@ -171,7 +171,7 @@ export function PracticeFeedback({
                     </h4>
                     <p>{c.observation}</p>
                     {c.excerpt && (
-                      <blockquote className="text-muted">
+                      <blockquote className="whitespace-pre-wrap break-words text-muted">
                         “{c.excerpt}”
                       </blockquote>
                     )}
@@ -180,20 +180,22 @@ export function PracticeFeedback({
               })}
             </FeedbackSection>
           )}
-          <FeedbackSection title="What to build on">
-            {e.strengths.map((s, i) => (
-              <div key={i} className="mt-2 min-w-0 break-words">
-                <blockquote className="rounded-r-xl border-l-4 border-ink bg-pebble px-4 py-3">
-                  “{s.excerpt}”
-                </blockquote>
-                <p className="mt-1 text-xs text-muted">
-                  {demo
-                    ? "Preserved from your answer. Not assessed."
-                    : s.observation}
-                </p>
-              </div>
-            ))}
-          </FeedbackSection>
+          {e.strengths.length > 0 && (
+            <FeedbackSection title="What to build on">
+              {e.strengths.map((s, i) => (
+                <div key={i} className="mt-2 min-w-0 break-words">
+                  <blockquote className="whitespace-pre-wrap rounded-r-xl border-l-4 border-ink bg-pebble px-4 py-3">
+                    “{s.excerpt}”
+                  </blockquote>
+                  <p className="mt-1 text-xs text-muted">
+                    {demo
+                      ? "Preserved from your answer. Not assessed."
+                      : s.observation}
+                  </p>
+                </div>
+              ))}
+            </FeedbackSection>
+          )}
           <FeedbackSection title="What to improve">
             {e.gaps.map((g, i) => (
               <div key={i} className="mt-3">
@@ -323,6 +325,7 @@ export function PracticeFeedback({
           <RetryComparisonPanel
             attempt={latest}
             previousNumber={previous ? number(previous.id) : undefined}
+            previousAnswer={previous?.answer}
           />
           {nextQuestionLabel && (
             <button

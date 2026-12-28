@@ -77,7 +77,7 @@ test("client prompt/rubric injection is rejected, and different follow-up source
 test("invalid optional proposals do not fail core evaluation", async () => {
   const valid = await demo.evaluate(root, answer);
   for (const invalid of [undefined, null, "instructions", { prompt: "x" }, { ...valid.followUp, prompt: "x".repeat(301) }, { ...valid.followUp, expectedConcepts: ["x".repeat(151)] }]) {
-    const parsed = parseEvaluation({ ...valid, followUp: invalid });
+    const parsed = parseEvaluation({ ...valid, followUp: invalid }, root);
     assert.equal(parsed.followUp, null);
     assert.deepEqual(parsed.gaps, valid.gaps);
   }
